@@ -17,9 +17,13 @@ import { LedgerService } from './payments/ledger.service';
 import { HubtelPaymentProvider, PaystackPaymentProvider } from './payments/payment-provider';
 import { PaymentsController } from './payments/payments.controller';
 import { PaymentsService } from './payments/payments.service';
+import { PayoutsService } from './payouts/payouts.service';
 import { PricingController } from './pricing/pricing.controller';
 import { PricingService } from './pricing/pricing.service';
 import { StorageService } from './storage/storage.service';
+import { DisputesTrustService } from './trust/disputes-trust.service';
+import { Phase5Controller } from './trust/phase5.controller';
+import { RatingsService } from './trust/ratings.service';
 import { VendorController } from './vendors/vendor.controller';
 import { VendorService } from './vendors/vendor.service';
 import { VerificationController } from './verification/verification.controller';
@@ -38,6 +42,7 @@ import { VerificationService } from './verification/verification.service';
     JobsController,
     PaymentsController,
     DeliveryController,
+    Phase5Controller,
     AdminController,
   ],
   providers: [
@@ -58,6 +63,9 @@ import { VerificationService } from './verification/verification.service';
     PaymentsService,
     MatchingService,
     DeliveryService,
+    PayoutsService,
+    RatingsService,
+    DisputesTrustService,
   ],
 })
 export class AppModule {}
