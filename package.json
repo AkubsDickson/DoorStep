@@ -1,0 +1,25 @@
+{
+  "name": "doorstep",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Doorstep — Delivered by a student heading your way. Campus delivery platform monorepo.",
+  "packageManager": "pnpm@10.28.2",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @doorstep/api --filter @doorstep/admin --filter @doorstep/vendor-web dev",
+    "dev:api": "pnpm --filter @doorstep/api dev",
+    "dev:admin": "pnpm --filter @doorstep/admin dev",
+    "dev:vendor-web": "pnpm --filter @doorstep/vendor-web dev",
+    "build": "pnpm -r --workspace-concurrency=2 build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
+    "format:check": "prettier --check \"apps/**/*.{ts,tsx,js,json,css,md}\" \"packages/**/*.{ts,tsx,js,json,css,md}\" \"docs/**/*.md\""
+  },
+  "devDependencies": {
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.3"
+  }
+}

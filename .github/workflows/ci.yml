@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  secret-scan:
+    name: Secret & Env Guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check no .env committed and run secret pattern check
+        run: bash scripts/check-no-secrets.sh
+
+  node-workspace:
+    name: Lint, Typecheck, Test & Build (API / Admin / Vendor Web)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile || pnpm install
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Lint
+        run: pnpm lint
+      - name: Unit & Integration Tests
+        run: pnpm test
+      - name: Build
+        run: pnpm build
+
+  flutter-shells:
+    name: Flutter Analyze & Test (Student & Vendor)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Student app analyze & test
+        working-directory: apps/student
+        run: flutter pub get && flutter analyze && flutter test
+      - name: Vendor app analyze & test
+        working-directory: apps/vendor
+        run: flutter pub get && flutter analyze && flutter test

@@ -1,0 +1,57 @@
+import { Module } from '@nestjs/common';
+import { AdminController } from './admin/admin.controller';
+import { AdminAuthController } from './admin-auth/admin-auth.controller';
+import { AuditLogService } from './audit/audit-log.service';
+import { AuthController } from './auth/auth.controller';
+import { AuthService, JwtAuthGuard, RolesGuard } from './auth/auth.service';
+import { CampusController } from './campus/campus.controller';
+import { CampusService } from './campus/campus.service';
+import { HealthController } from './health/health.controller';
+import { HealthService } from './health/health.service';
+import { JobsController } from './jobs/jobs.controller';
+import { JobsService } from './jobs/jobs.service';
+import { LedgerService } from './payments/ledger.service';
+import { HubtelPaymentProvider, PaystackPaymentProvider } from './payments/payment-provider';
+import { PaymentsController } from './payments/payments.controller';
+import { PaymentsService } from './payments/payments.service';
+import { PricingController } from './pricing/pricing.controller';
+import { PricingService } from './pricing/pricing.service';
+import { StorageService } from './storage/storage.service';
+import { VendorController } from './vendors/vendor.controller';
+import { VendorService } from './vendors/vendor.service';
+import { VerificationController } from './verification/verification.controller';
+import { VerificationService } from './verification/verification.service';
+
+@Module({
+  imports: [],
+  controllers: [
+    HealthController,
+    AdminAuthController,
+    AuthController,
+    CampusController,
+    PricingController,
+    VerificationController,
+    VendorController,
+    JobsController,
+    PaymentsController,
+    AdminController,
+  ],
+  providers: [
+    HealthService,
+    AuditLogService,
+    AuthService,
+    JwtAuthGuard,
+    RolesGuard,
+    CampusService,
+    StorageService,
+    VerificationService,
+    VendorService,
+    PricingService,
+    JobsService,
+    LedgerService,
+    PaystackPaymentProvider,
+    HubtelPaymentProvider,
+    PaymentsService,
+  ],
+})
+export class AppModule {}

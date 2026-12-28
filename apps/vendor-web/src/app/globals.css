@@ -1,0 +1,49 @@
+@import '@doorstep/design-tokens/tokens.css';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--ds-font-sans);
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--ds-color-ink);
+  background-color: var(--ds-color-paper);
+}
+
+.ds-header {
+  background: var(--ds-color-step-indigo);
+  color: var(--ds-color-surface);
+  padding: 1rem 1.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.ds-badge {
+  background: var(--ds-color-sunrise-amber);
+  color: var(--ds-color-ink);
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.ds-main {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 1.25rem;
+}
+
+.ds-card {
+  background: var(--ds-color-surface);
+  border: 1px solid var(--ds-color-border);
+  border-radius: 12px;
+  padding: 1.25rem;
+  margin-block-end: 1rem;
+}

@@ -1,0 +1,153 @@
+@import '@doorstep/design-tokens/tokens.css';
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--ds-font-sans);
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--ds-color-ink);
+  background-color: var(--ds-color-paper);
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  background: var(--ds-color-step-indigo);
+  color: var(--ds-color-surface);
+  padding: 0.75rem 1rem;
+  z-index: 100;
+}
+
+.skip-link:focus {
+  left: 1rem;
+  top: 1rem;
+}
+
+:where(a, button, input, select, textarea):focus-visible {
+  outline: 3px solid var(--ds-color-step-indigo);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+.ds-header {
+  background: var(--ds-color-step-indigo);
+  color: var(--ds-color-surface);
+  padding: 1rem 1.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.ds-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.ds-nav a {
+  color: var(--ds-color-surface);
+  text-decoration: none;
+  font-weight: 600;
+  min-height: var(--ds-tap-min);
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.5rem;
+}
+
+.ds-nav a:hover {
+  text-decoration: underline;
+}
+
+.ds-main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem;
+}
+
+.ds-card {
+  background: var(--ds-color-surface);
+  border: 1px solid var(--ds-color-border);
+  border-radius: 12px;
+  padding: 1.5rem;
+  margin-block-end: 1.5rem;
+}
+
+.ds-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.ds-badge-ok {
+  background: #e6f4ef;
+  color: var(--ds-color-route-teal);
+}
+
+.ds-badge-warn {
+  background: #fff4db;
+  color: #8a5600;
+}
+
+.ds-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--ds-tap-min);
+  padding: 0.75rem 1.25rem;
+  border-radius: 8px;
+  border: none;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ds-btn-primary {
+  background: var(--ds-color-step-indigo);
+  color: var(--ds-color-surface);
+}
+
+.ds-btn-secondary {
+  background: var(--ds-color-paper);
+  color: var(--ds-color-ink);
+  border: 1px solid var(--ds-color-border);
+}
+
+.ds-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-block-end: 1.25rem;
+}
+
+.ds-field input {
+  font: inherit;
+  font-size: max(1rem, 1em);
+  min-height: var(--ds-tap-min);
+  padding: 0.65rem 0.75rem;
+  border: 1px solid #767676;
+  border-radius: 8px;
+}

@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Environment & secrets — NEVER commit real secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*service-account*.json
+
+# Build outputs
+dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+
+# Flutter / Dart
+.dart_tool/
+.packages
+.flutter-plugins
+.flutter-plugins-dependencies
+apps/student/build/
+apps/vendor/build/
+
+# Logs & OS
+logs/
+*.log
+.DS_Store
+Doorstep_Antigravity_Starter_Kit.zip
