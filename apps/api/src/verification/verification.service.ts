@@ -215,6 +215,29 @@ export class VerificationService {
     return Boolean(vCase && vCase.status === 'approved');
   }
 
+  getStepperCaseByUserId(userId: string): StepperVerificationCase | undefined {
+    const caseId = this.caseIdByUserId.get(userId);
+    return caseId ? this.casesById.get(caseId) : undefined;
+  }
+
+  setTrustTier(
+    userId: string,
+    tier: 'Probationary' | 'Verified' | 'Trusted' | 'Restricted' | 'Suspended',
+  ): StepperVerificationCase {
+    const vCase = this.getStepperCaseByUserId(userId);
+    if (!vCase) throw new NotFoundException('Stepper verification case not found.');
+    vCase.trustTier = tier;
+    const caps: Record<typeof tier, number> = {
+      Probationary: 10000, // GH₵100
+      Verified: 20000, // GH₵200
+      Trusted: 30000, // GH₵300
+      Restricted: 5000, // GH₵50
+      Suspended: 0,
+    };
+    vCase.maxItemValuePesewas = caps[tier];
+    return vCase;
+  }
+
   listQueue(status?: VerificationStatus): StepperVerificationCase[] {
     const all = Array.from(this.casesById.values());
     if (!status) return all;

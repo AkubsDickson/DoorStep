@@ -67,6 +67,8 @@ export interface JobRecord {
   recipientTotalPesewas: number;
   paymentExpiresAtUtc: string;
   paymentExtendedOnce: boolean;
+  assignedStepperId: string | null;
+  locationSharingActive: boolean;
   createdAtUtc: string;
   updatedAtUtc: string;
 }
@@ -290,6 +292,8 @@ export class JobsService {
       recipientTotalPesewas: quote.recipientTotalPesewas,
       paymentExpiresAtUtc: new Date(paymentExpiresAtMs).toISOString(),
       paymentExtendedOnce: false,
+      assignedStepperId: null,
+      locationSharingActive: false,
       createdAtUtc: now.toISOString(),
       updatedAtUtc: now.toISOString(),
     };
@@ -546,13 +550,51 @@ export class JobsService {
     const job = this.jobsById.get(jobId);
     if (!job) throw new NotFoundException('Job not found.');
     if (job.status === 'CANCELLED') {
+      job.locationSharingActive = false;
       return job;
     }
     const prev = job.status;
     assertValidJobTransition(prev, 'CANCELLED');
     job.status = 'CANCELLED';
+    job.locationSharingActive = false;
     job.updatedAtUtc = new Date().toISOString();
     this.appendEvent(job.id, prev, 'CANCELLED', actorId, actorRole, `Refunded & cancelled: ${reason}`);
+    return job;
+  }
+
+  /**
+   * Transitions a job through validated Phase 4 custody states.
+   * Stops location sharing automatically on terminal states (DELIVERED, COMPLETED, CANCELLED, RETURNED_TO_VENDOR).
+   */
+  transitionJobState(input: {
+    jobId: string;
+    toStatus: JobStatus;
+    actorId: string;
+    actorRole: string;
+    reason: string;
+    assignedStepperId?: string | null;
+  }): JobRecord {
+    const job = this.jobsById.get(input.jobId);
+    if (!job) throw new NotFoundException('Job not found.');
+    const prev = job.status;
+    assertValidJobTransition(prev, input.toStatus);
+    job.status = input.toStatus;
+    if (input.assignedStepperId !== undefined) {
+      job.assignedStepperId = input.assignedStepperId;
+    }
+
+    const activeLocationStates: JobStatus[] = [
+      'STEPPER_ASSIGNED',
+      'STEPPER_EN_ROUTE_PICKUP',
+      'AT_PICKUP',
+      'PICKED_UP',
+      'EN_ROUTE_DROPOFF',
+      'AT_DROPOFF',
+    ];
+    job.locationSharingActive = activeLocationStates.includes(input.toStatus);
+    job.updatedAtUtc = new Date().toISOString();
+
+    this.appendEvent(job.id, prev, input.toStatus, input.actorId, input.actorRole, input.reason);
     return job;
   }
 }

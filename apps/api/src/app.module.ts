@@ -6,10 +6,13 @@ import { AuthController } from './auth/auth.controller';
 import { AuthService, JwtAuthGuard, RolesGuard } from './auth/auth.service';
 import { CampusController } from './campus/campus.controller';
 import { CampusService } from './campus/campus.service';
+import { DeliveryController } from './delivery/delivery.controller';
+import { DeliveryService } from './delivery/delivery.service';
 import { HealthController } from './health/health.controller';
 import { HealthService } from './health/health.service';
 import { JobsController } from './jobs/jobs.controller';
 import { JobsService } from './jobs/jobs.service';
+import { MatchingService } from './matching/matching.service';
 import { LedgerService } from './payments/ledger.service';
 import { HubtelPaymentProvider, PaystackPaymentProvider } from './payments/payment-provider';
 import { PaymentsController } from './payments/payments.controller';
@@ -34,6 +37,7 @@ import { VerificationService } from './verification/verification.service';
     VendorController,
     JobsController,
     PaymentsController,
+    DeliveryController,
     AdminController,
   ],
   providers: [
@@ -52,6 +56,8 @@ import { VerificationService } from './verification/verification.service';
     PaystackPaymentProvider,
     HubtelPaymentProvider,
     PaymentsService,
+    MatchingService,
+    DeliveryService,
   ],
 })
 export class AppModule {}

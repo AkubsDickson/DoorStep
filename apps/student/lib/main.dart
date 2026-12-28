@@ -8,6 +8,7 @@ class DoorstepTheme {
   static const Color routeTeal = Color(0xFF0E8A67);
   static const Color ink = Color(0xFF171A2B);
   static const Color paper = Color(0xFFFFF8EC);
+  static const Color alertRed = Color(0xFFD92D20);
   static const Color mutedGrey = Color(0xFF667085);
 }
 
@@ -45,21 +46,12 @@ class StudentShellHome extends StatefulWidget {
 
 class _StudentShellHomeState extends State<StudentShellHome> {
   int _selectedModeIndex = 0; // 0 = Order mode, 1 = Step mode
+  bool _isOnline = false;
+  String _transportMode = 'walking';
 
   @override
   Widget build(BuildContext context) {
     final isStepMode = _selectedModeIndex == 1;
-    final placeholders = isStepMode
-        ? const [
-            ('Verify Student ID', 'Phase 1 — Student ID, selfie & MoMo check'),
-            ('Go Online & Set Route', 'Phase 4 — Walk/cycle 07:00–23:00'),
-            ('Earnings & Payouts', 'Phase 5 — Keep 95% of delivery fee'),
-          ]
-        : const [
-            ('Active Delivery & OTP', 'Phase 2/4 — Track & confirm at hall entrance'),
-            ('Pilot Zones & Vendors', 'Phase 1/2 — Pent, Evandy, Bani, TF, Night Market'),
-            ('Profile & Meeting Point', 'Phase 1 — Public entrance default'),
-          ];
 
     return Scaffold(
       appBar: AppBar(
@@ -71,7 +63,7 @@ class _StudentShellHomeState extends State<StudentShellHome> {
             padding: const EdgeInsets.only(right: 12),
             child: Chip(
               label: Text(
-                'Phase 0 • $kAppEnv',
+                'Phase 4 • $kAppEnv',
                 style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
               ),
               backgroundColor: DoorstepTheme.sunriseAmber,
@@ -80,52 +72,7 @@ class _StudentShellHomeState extends State<StudentShellHome> {
         ],
       ),
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Card(
-              color: Colors.white,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Text(
-                      'Delivered by a student heading your way.',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: DoorstepTheme.ink,
-                      ),
-                    ),
-                    SizedBox(height: 8),
-                    Text(
-                      'Phase 0 Student Shell — Order mode & Step mode navigation placeholders. No real student data or live jobs yet.',
-                      style: TextStyle(color: DoorstepTheme.mutedGrey, fontSize: 15),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            ...placeholders.map(
-              (item) => Card(
-                color: Colors.white,
-                margin: const EdgeInsets.only(bottom: 10),
-                child: ListTile(
-                  minVerticalPadding: 14,
-                  leading: Icon(
-                    isStepMode ? Icons.directions_walk : Icons.shopping_bag_outlined,
-                    color: DoorstepTheme.stepIndigo,
-                  ),
-                  title: Text(item.$1, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text(item.$2),
-                  trailing: const Chip(label: Text('Phase 0 Shell')),
-                ),
-              ),
-            ),
-          ],
-        ),
+        child: isStepMode ? _buildStepMode() : _buildOrderMode(),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedModeIndex,
@@ -143,6 +90,130 @@ class _StudentShellHomeState extends State<StudentShellHome> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildOrderMode() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: const [
+        Card(
+          color: Colors.white,
+          child: Padding(
+            padding: EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Delivered by a student heading your way.',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: DoorstepTheme.ink,
+                  ),
+                ),
+                SizedBox(height: 8),
+                Text(
+                  'Order from campus vendors by call or WhatsApp, prepay delivery by MoMo (from GH₵3 + GH₵1 service), and confirm receipt at your hall entrance with your 4-digit OTP.',
+                  style: TextStyle(color: DoorstepTheme.mutedGrey, fontSize: 15),
+                ),
+              ],
+            ),
+          ),
+        ),
+        SizedBox(height: 12),
+        Card(
+          color: Colors.white,
+          child: ListTile(
+            leading: Icon(Icons.verified_user, color: DoorstepTheme.routeTeal),
+            title: Text('Public Meeting Point Only'),
+            subtitle: Text('Hall entrance, porters’ lodge, or hostel reception — never inside a room.'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStepMode() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Card(
+          color: Colors.white,
+          child: SwitchListTile(
+            title: Text(
+              _isOnline ? 'Online for Matching (07:00–23:00)' : 'Offline — Location Sharing Stopped',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            subtitle: const Text(
+              'Location is shared only while online for matching or on an active delivery.',
+            ),
+            activeThumbColor: DoorstepTheme.routeTeal,
+            value: _isOnline,
+            onChanged: (val) => setState(() => _isOnline = val),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          color: Colors.white,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Transport & Route Setter', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                const SizedBox(height: 8),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'walking', label: Text('Walking')),
+                    ButtonSegment(value: 'bicycle', label: Text('Bicycle')),
+                  ],
+                  selected: {_transportMode},
+                  onSelectionChanged: (s) => setState(() => _transportMode = s.first),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Route matching connects you to sealed packages along your walk (e.g. Pent Block B → Bani).',
+                  style: TextStyle(color: DoorstepTheme.mutedGrey),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          color: Colors.white,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: DoorstepTheme.sunriseAmber,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text(
+                    'Offer Preview: You earn GH₵5.70 (95% of GH₵6.00)',
+                    style: TextStyle(fontWeight: FontWeight.w800, color: DoorstepTheme.ink),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'Pent Block B → Bani Hostel • 950m • ~16 min\nSealed food (Small ≤2kg) • Meet at Bani entrance',
+                  style: TextStyle(fontSize: 15, color: DoorstepTheme.ink),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Safety rules: Never enter a room. Never open a sealed package. Never collect item cash.',
+                  style: TextStyle(color: DoorstepTheme.alertRed, fontWeight: FontWeight.w600, fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
