@@ -23,6 +23,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           </div>
           <nav aria-label="Primary" className="ds-nav">
             <Link href="/">Overview</Link>
+            <Link href="/ops">Ops &amp; KPIs</Link>
             <Link href="/verification">Verification Queue</Link>
             <Link href="/jobs">Jobs &amp; Timeline</Link>
             <Link href="/disputes">Disputes</Link>

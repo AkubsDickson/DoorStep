@@ -13,6 +13,8 @@ import { HealthService } from './health/health.service';
 import { JobsController } from './jobs/jobs.controller';
 import { JobsService } from './jobs/jobs.service';
 import { MatchingService } from './matching/matching.service';
+import { OpsController } from './ops/ops.controller';
+import { OpsService } from './ops/ops.service';
 import { LedgerService } from './payments/ledger.service';
 import { HubtelPaymentProvider, PaystackPaymentProvider } from './payments/payment-provider';
 import { PaymentsController } from './payments/payments.controller';
@@ -43,6 +45,7 @@ import { VerificationService } from './verification/verification.service';
     PaymentsController,
     DeliveryController,
     Phase5Controller,
+    OpsController,
     AdminController,
   ],
   providers: [
@@ -66,6 +69,7 @@ import { VerificationService } from './verification/verification.service';
     PayoutsService,
     RatingsService,
     DisputesTrustService,
+    OpsService,
   ],
 })
 export class AppModule {}
