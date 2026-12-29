@@ -1,0 +1,7 @@
+place_name,place_type,block_or_area,zone,public_meeting_point,landmark_notes,access_rules,field_verified_by,field_verified_date,needs_field_verification
+Pentagon (Pent),hostel,Block B,north_pilot,Pent Block B entrance,Freshspoon anchor vendor location,Confirm porter/gate rules on site,,,yes
+Evandy,hostel,,north_pilot,Evandy entrance,,Confirm porter/gate rules on site,,,yes
+Bani,hostel,,north_pilot,Bani entrance,,Confirm porter/gate rules on site,,,yes
+TF (James Topp Nelson Yankah),hostel,,north_pilot,TF entrance,,Confirm porter/gate rules on site,,,yes
+Night Market,market,,market_pilot,Night Market agreed pickup point,,Confirm vendor pickup point with vendors,,,yes
+Bush Canteen,market,,market_pilot,Bush Canteen agreed pickup point,,Confirm vendor pickup point with vendors,,,yes

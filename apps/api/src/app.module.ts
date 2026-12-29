@@ -20,6 +20,8 @@ import { HubtelPaymentProvider, PaystackPaymentProvider } from './payments/payme
 import { PaymentsController } from './payments/payments.controller';
 import { PaymentsService } from './payments/payments.service';
 import { PayoutsService } from './payouts/payouts.service';
+import { PilotController } from './pilot/pilot.controller';
+import { PilotService } from './pilot/pilot.service';
 import { PricingController } from './pricing/pricing.controller';
 import { PricingService } from './pricing/pricing.service';
 import { StorageService } from './storage/storage.service';
@@ -46,6 +48,7 @@ import { VerificationService } from './verification/verification.service';
     DeliveryController,
     Phase5Controller,
     OpsController,
+    PilotController,
     AdminController,
   ],
   providers: [
@@ -70,6 +73,7 @@ import { VerificationService } from './verification/verification.service';
     RatingsService,
     DisputesTrustService,
     OpsService,
+    PilotService,
   ],
 })
 export class AppModule {}
