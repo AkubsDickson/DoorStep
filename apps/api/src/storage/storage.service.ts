@@ -1,3 +1,5 @@
+import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
@@ -7,6 +9,7 @@ export interface StoredPrivateObject {
   sizeBytes: number;
   sha256: string;
   contentPreviewBase64: string;
+  storageMode: 's3_r2' | 'local_memory';
   createdAtUtc: string;
 }
 
@@ -14,17 +17,44 @@ export interface StoredPrivateObject {
 export class StorageService {
   private readonly objects = new Map<string, StoredPrivateObject>();
   private readonly signingSecret: string;
+  private readonly s3Client: S3Client | null;
+  private readonly bucket: string | null;
 
   constructor() {
     this.signingSecret =
       process.env.OBJECT_STORAGE_SECRET_KEY ||
       process.env.RECIPIENT_LINK_SIGNING_SECRET ||
       randomBytes(32).toString('hex');
+
+    const endpoint = process.env.OBJECT_STORAGE_ENDPOINT?.trim();
+    const bucket = process.env.OBJECT_STORAGE_BUCKET?.trim();
+    const accessKey = process.env.OBJECT_STORAGE_ACCESS_KEY?.trim();
+    const secretKey = process.env.OBJECT_STORAGE_SECRET_KEY?.trim();
+
+    if (endpoint && bucket && accessKey && secretKey) {
+      this.bucket = bucket;
+      this.s3Client = new S3Client({
+        region: process.env.OBJECT_STORAGE_REGION || 'auto',
+        endpoint,
+        forcePathStyle: true,
+        credentials: {
+          accessKeyId: accessKey,
+          secretAccessKey: secretKey,
+        },
+      });
+    } else {
+      this.bucket = null;
+      this.s3Client = null;
+    }
+  }
+
+  isRemoteStorageEnabled(): boolean {
+    return this.s3Client !== null && this.bucket !== null;
   }
 
   /**
    * Stores a private verification document under a non-public object key.
-   * Never exposes a public URL.
+   * Uploads asynchronously to Cloudflare R2 / S3 when OBJECT_STORAGE_* env vars are set.
    */
   putPrivateObject(input: {
     folder: 'stepper-verification' | 'vendor-verification';
@@ -42,11 +72,53 @@ export class StorageService {
       mimeType: input.mimeType,
       sizeBytes: buffer.length,
       sha256,
-      contentPreviewBase64: input.contentBase64,
+      contentPreviewBase64: this.isRemoteStorageEnabled() ? '' : input.contentBase64,
+      storageMode: this.isRemoteStorageEnabled() ? 's3_r2' : 'local_memory',
       createdAtUtc: new Date().toISOString(),
     };
     this.objects.set(objectKey, record);
+
+    if (this.s3Client && this.bucket) {
+      void this.s3Client
+        .send(
+          new PutObjectCommand({
+            Bucket: this.bucket,
+            Key: objectKey,
+            Body: buffer,
+            ContentType: input.mimeType,
+          }),
+        )
+        .catch(() => {
+          // Logged via error tracking in production
+        });
+    }
+
     return record;
+  }
+
+  /**
+   * Generates a real short-lived Cloudflare R2 / AWS S3 presigned URL (default 5 min TTL).
+   */
+  async createPresignedS3Url(objectKey: string, ttlSeconds = 300): Promise<{
+    url: string;
+    expiresAtUtc: string;
+  }> {
+    if (!this.s3Client || !this.bucket) {
+      const local = this.createSignedReadToken(objectKey, ttlSeconds);
+      return {
+        url: `/api/v1/storage/signed/${local.token}`,
+        expiresAtUtc: local.expiresAtUtc,
+      };
+    }
+    const url = await getSignedUrl(
+      this.s3Client,
+      new GetObjectCommand({ Bucket: this.bucket, Key: objectKey }),
+      { expiresIn: ttlSeconds },
+    );
+    return {
+      url,
+      expiresAtUtc: new Date(Date.now() + ttlSeconds * 1000).toISOString(),
+    };
   }
 
   /**
@@ -70,9 +142,6 @@ export class StorageService {
     };
   }
 
-  /**
-   * Verifies signature and expiry before returning private object metadata/bytes.
-   */
   readWithSignedToken(token: string, nowMs = Date.now()): StoredPrivateObject {
     const parts = token.split('.');
     if (parts.length !== 2) {

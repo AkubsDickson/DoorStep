@@ -9,9 +9,9 @@ export class HealthController {
   constructor(private readonly healthService: HealthService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Phase 0 service and dependency readiness check' })
-  @ApiOkResponse({ description: 'Returns API environment and backing-service configuration status' })
-  check(): HealthResponseDto {
-    return this.healthService.getHealth();
+  @ApiOperation({ summary: 'Live service and backing-dependency readiness check (Postgres, Redis, R2/S3)' })
+  @ApiOkResponse({ description: 'Returns API environment and backing-service health status' })
+  check(): Promise<HealthResponseDto> {
+    return this.healthService.getLiveHealth();
   }
 }

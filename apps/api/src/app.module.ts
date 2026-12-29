@@ -6,6 +6,7 @@ import { AuthController } from './auth/auth.controller';
 import { AuthService, JwtAuthGuard, RolesGuard } from './auth/auth.service';
 import { CampusController } from './campus/campus.controller';
 import { CampusService } from './campus/campus.service';
+import { DatabaseService } from './database/database.service';
 import { DeliveryController } from './delivery/delivery.controller';
 import { DeliveryService } from './delivery/delivery.service';
 import { HealthController } from './health/health.controller';
@@ -52,6 +53,7 @@ import { VerificationService } from './verification/verification.service';
     AdminController,
   ],
   providers: [
+    DatabaseService,
     HealthService,
     AuditLogService,
     AuthService,

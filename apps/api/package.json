@@ -6,11 +6,14 @@
     "dev": "nest start --watch",
     "build": "nest build",
     "start:prod": "node dist/src/main.js",
+    "db:migrate": "node dist/src/database/migrate.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "echo \"api lint ok\"",
     "test": "vitest run"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1198.0",
+    "@aws-sdk/s3-request-presigner": "^3.1198.0",
     "@doorstep/api-contracts": "workspace:*",
     "@doorstep/config": "workspace:*",
     "@nestjs/common": "^11.0.0",
@@ -20,6 +23,8 @@
     "@sentry/node": "^9.0.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.14.1",
+    "ioredis": "^6.2.0",
+    "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1"
   },
@@ -29,6 +34,7 @@
     "@nestjs/cli": "^11.0.0",
     "@types/express": "^5.0.0",
     "@types/node": "^22.10.0",
+    "@types/pg": "^8.23.1",
     "typescript": "^5.7.3",
     "vitest": "^3.0.0"
   }

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 export interface InitialiseCollectionInput {
@@ -32,13 +32,19 @@ export interface PaymentProvider {
 @Injectable()
 export class PaystackPaymentProvider implements PaymentProvider {
   readonly name = 'paystack' as const;
+  private readonly secretKey: string | null;
   private readonly webhookSecret: string;
 
   constructor() {
+    this.secretKey = process.env.PAYSTACK_SECRET_KEY?.trim() || null;
     this.webhookSecret =
-      process.env.PAYSTACK_WEBHOOK_SECRET ||
-      process.env.PAYSTACK_SECRET_KEY ||
+      process.env.PAYSTACK_WEBHOOK_SECRET?.trim() ||
+      this.secretKey ||
       'paystack_local_test_webhook_secret';
+  }
+
+  isLiveApiConfigured(): boolean {
+    return Boolean(this.secretKey && this.secretKey.length >= 16);
   }
 
   /**
@@ -51,7 +57,46 @@ export class PaystackPaymentProvider implements PaymentProvider {
   async initialiseMoMoCollection(
     input: InitialiseCollectionInput,
   ): Promise<InitialiseCollectionResult> {
-    // In Phase 3 local/test without live Paystack keys, return a sandbox checkout URL.
+    if (this.isLiveApiConfigured() && this.secretKey) {
+      const response = await fetch('https://api.paystack.co/transaction/initialize', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.secretKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email: `payer.${input.reference}@doorstep.gh`,
+          amount: input.amountPesewas,
+          currency: input.currency,
+          reference: input.reference,
+          channels: ['mobile_money'],
+          callback_url: input.callbackUrl,
+          metadata: {
+            payer_phone_e164: input.payerPhoneE164,
+            purpose: 'doorstep_delivery_only',
+          },
+        }),
+      });
+
+      const body = (await response.json()) as {
+        status?: boolean;
+        message?: string;
+        data?: { authorization_url?: string; reference?: string };
+      };
+      if (!response.ok || !body.status || !body.data?.authorization_url) {
+        throw new InternalServerErrorException(
+          `Paystack initialise failed: ${body.message ?? response.statusText}`,
+        );
+      }
+
+      return {
+        provider: 'paystack',
+        providerReference: body.data.reference ?? input.reference,
+        authorizationUrl: body.data.authorization_url,
+        mode: 'live_api',
+      };
+    }
+
     const checkoutBase = process.env.APP_BASE_URL || 'http://localhost:3002';
     return {
       provider: 'paystack',
@@ -61,9 +106,6 @@ export class PaystackPaymentProvider implements PaymentProvider {
     };
   }
 
-  /**
-   * Paystack signs webhooks with HMAC-SHA512 using the secret key / webhook secret.
-   */
   verifyWebhookSignature(rawBody: string, signatureHeader: string | undefined): boolean {
     if (!signatureHeader || signatureHeader.trim() === '') {
       return false;
@@ -75,15 +117,43 @@ export class PaystackPaymentProvider implements PaymentProvider {
     return timingSafeEqual(a, b);
   }
 
-  /** Helper for automated tests and local staging drills to sign a test webhook payload. */
   signTestWebhookPayload(rawBody: string): string {
     return createHmac('sha512', this.webhookSecret).update(rawBody).digest('hex');
   }
 
   async initiateRefund(
     providerReference: string,
-    _amountPesewas: number,
+    amountPesewas: number,
   ): Promise<InitiateRefundResult> {
+    if (this.isLiveApiConfigured() && this.secretKey) {
+      const response = await fetch('https://api.paystack.co/refund', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.secretKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          transaction: providerReference,
+          amount: amountPesewas,
+          currency: 'GHS',
+        }),
+      });
+      const body = (await response.json()) as {
+        status?: boolean;
+        message?: string;
+        data?: { id?: number | string };
+      };
+      if (!response.ok || !body.status) {
+        throw new InternalServerErrorException(
+          `Paystack refund failed: ${body.message ?? response.statusText}`,
+        );
+      }
+      return {
+        providerRefundReference: `paystack_rfnd_${body.data?.id ?? providerReference}`,
+        status: 'submitted',
+      };
+    }
+
     return {
       providerRefundReference: `rfnd_${providerReference}_${randomBytes(4).toString('hex')}`,
       status: 'confirmed',
