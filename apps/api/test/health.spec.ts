@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { HealthService } from '../src/health/health.service';
 import { AdminAuthController } from '../src/admin-auth/admin-auth.controller';
+import { AdminAuthService } from '../src/admin-auth/admin-auth.service';
+import { generateBase32Secret, generateTotpCode, hashPassword } from '../src/admin-auth/totp';
 import { AuthService } from '../src/auth/auth.service';
 import { AuditLogService } from '../src/audit/audit-log.service';
 import { inspectEnvironment, getMissingRequiredEnvVars } from '@doorstep/config';
@@ -36,20 +38,34 @@ describe('Phase 0 API & Locked Rules', () => {
     expect(summary.redisConfigured).toBe(false);
   });
 
-  it('handles Phase 0 admin MFA login shell', () => {
-    const controller = new AdminAuthController(new AuthService(), new AuditLogService());
-    const step1 = controller.login({
+  it('authenticates admin with real scrypt password and RFC 6238 TOTP MFA', async () => {
+    const authService = new AuthService();
+    const auditLogService = new AuditLogService();
+    const adminAuthService = new AdminAuthService(authService, auditLogService);
+    const secret = generateBase32Secret();
+    await adminAuthService.upsertAdminUser({
       email: 'ops@doorstep.local',
-      password: 'demo-password-123',
+      fullName: 'Ops Admin',
+      passwordHash: hashPassword('StrongPass123!'),
+      totpSecret: secret,
+      roles: ['super_admin'],
+      active: true,
+    });
+
+    const controller = new AdminAuthController(adminAuthService);
+    const step1 = await controller.login({
+      email: 'ops@doorstep.local',
+      password: 'StrongPass123!',
     });
     expect(step1.status).toBe('mfa_required');
     expect(step1.mfaMethod).toBe('totp');
 
-    const step2 = controller.verifyMfa({
+    const step2 = await controller.verifyMfa({
       challengeId: step1.challengeId,
-      totpCode: '123456',
+      totpCode: generateTotpCode(secret),
     });
     expect(step2.authenticated).toBe(true);
+    expect(step2.accessToken).toBeTruthy();
   });
 
   it('reconciles locked money examples in integer pesewas', () => {

@@ -1,5 +1,6 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { AuditLogService } from '../audit/audit-log.service';
+import { DatabaseService } from '../database/database.service';
 import { JobsService } from '../jobs/jobs.service';
 import { PaymentsService } from '../payments/payments.service';
 import { PayoutsService } from '../payouts/payouts.service';
@@ -25,7 +26,7 @@ export interface OpsAlert {
 }
 
 @Injectable()
-export class OpsService {
+export class OpsService implements OnModuleInit {
   private flags: OpsFeatureFlags = {
     paymentsEnabled: true,
     rainModeActive: false,
@@ -51,7 +52,41 @@ export class OpsService {
     private readonly payoutsService: PayoutsService,
     private readonly disputesTrustService: DisputesTrustService,
     private readonly auditLogService: AuditLogService,
+    @Optional() private readonly databaseService?: DatabaseService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    if (!this.databaseService?.isConfigured()) return;
+    try {
+      const res = await this.databaseService.query<{
+        payments_enabled: boolean;
+        rain_mode_active: boolean;
+        rain_mode_expires_at: Date | null;
+        pharmacy_category_enabled: boolean;
+        same_direction_batching_enabled: boolean;
+        zone_north_pilot_enabled: boolean;
+        zone_market_pilot_enabled: boolean;
+        service_notice_banner: string | null;
+      }>('SELECT * FROM ops_flags WHERE campus_code = $1', ['UG_LEGON']);
+      if (res.rows[0]) {
+        const r = res.rows[0];
+        this.flags = {
+          paymentsEnabled: r.payments_enabled,
+          rainModeActive: r.rain_mode_active,
+          rainModeExpiresAtUtc: r.rain_mode_expires_at
+            ? new Date(r.rain_mode_expires_at).toISOString()
+            : null,
+          pharmacyCategoryEnabled: r.pharmacy_category_enabled,
+          sameDirectionBatchingEnabled: r.same_direction_batching_enabled,
+          zoneNorthPilotEnabled: r.zone_north_pilot_enabled,
+          zoneMarketPilotEnabled: r.zone_market_pilot_enabled,
+          serviceNoticeBanner: r.service_notice_banner,
+        };
+      }
+    } catch {
+      // Table may not exist before migration
+    }
+  }
 
   getFlags(nowMs = Date.now()): OpsFeatureFlags {
     // PR-07: Rain mode auto-expires after 60 minutes unless renewed
@@ -117,6 +152,39 @@ export class OpsService {
       beforeJson: before as unknown as Record<string, unknown>,
       afterJson: { ...this.flags } as unknown as Record<string, unknown>,
     });
+
+    if (this.databaseService?.isConfigured()) {
+      void this.databaseService
+        .query(
+          `INSERT INTO ops_flags (
+             campus_code, payments_enabled, rain_mode_active, rain_mode_expires_at,
+             pharmacy_category_enabled, same_direction_batching_enabled,
+             zone_north_pilot_enabled, zone_market_pilot_enabled, service_notice_banner, updated_at
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NOW())
+           ON CONFLICT (campus_code) DO UPDATE SET
+             payments_enabled = EXCLUDED.payments_enabled,
+             rain_mode_active = EXCLUDED.rain_mode_active,
+             rain_mode_expires_at = EXCLUDED.rain_mode_expires_at,
+             pharmacy_category_enabled = EXCLUDED.pharmacy_category_enabled,
+             same_direction_batching_enabled = EXCLUDED.same_direction_batching_enabled,
+             zone_north_pilot_enabled = EXCLUDED.zone_north_pilot_enabled,
+             zone_market_pilot_enabled = EXCLUDED.zone_market_pilot_enabled,
+             service_notice_banner = EXCLUDED.service_notice_banner,
+             updated_at = NOW()`,
+          [
+            'UG_LEGON',
+            this.flags.paymentsEnabled,
+            this.flags.rainModeActive,
+            this.flags.rainModeExpiresAtUtc,
+            this.flags.pharmacyCategoryEnabled,
+            this.flags.sameDirectionBatchingEnabled,
+            this.flags.zoneNorthPilotEnabled,
+            this.flags.zoneMarketPilotEnabled,
+            this.flags.serviceNoticeBanner,
+          ],
+        )
+        .catch(() => {});
+    }
 
     return this.getFlags(nowMs);
   }
@@ -276,6 +344,14 @@ export class OpsService {
       status: 'received_pending_retention_check' as const,
     };
     this.deletionRequests.push(record);
+    if (this.databaseService?.isConfigured()) {
+      void this.databaseService
+        .query(
+          'INSERT INTO account_deletion_requests (user_id, reason, status, requested_at) VALUES ($1, $2, $3, $4)',
+          [record.userId, record.reason, record.status, record.requestedAtUtc],
+        )
+        .catch(() => {});
+    }
     this.auditLogService.record({
       actorId: userId,
       actorRole: 'user',

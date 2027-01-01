@@ -3,9 +3,12 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { AuditLogService } from '../audit/audit-log.service';
+import { DatabaseService } from '../database/database.service';
 import { JobsService } from '../jobs/jobs.service';
 import { PaymentsService } from '../payments/payments.service';
 import { PayoutsService } from '../payouts/payouts.service';
@@ -55,7 +58,7 @@ export interface StrikeRecord {
 }
 
 @Injectable()
-export class DisputesTrustService {
+export class DisputesTrustService implements OnModuleInit {
   private readonly disputesById = new Map<string, DisputeRecord>();
   private readonly strikesByStepperId = new Map<string, StrikeRecord[]>();
 
@@ -65,7 +68,23 @@ export class DisputesTrustService {
     private readonly paymentsService: PaymentsService,
     private readonly verificationService: VerificationService,
     private readonly auditLogService: AuditLogService,
+    @Optional() private readonly databaseService?: DatabaseService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    if (!this.databaseService?.isConfigured()) return;
+    for (const { payload } of await this.databaseService.loadStateNamespace<DisputeRecord>('disputes')) {
+      this.disputesById.set(payload.id, payload);
+    }
+    for (const { key, payload } of await this.databaseService.loadStateNamespace<StrikeRecord[]>('strikes')) {
+      this.strikesByStepperId.set(key, payload);
+    }
+  }
+
+  private persistDispute(d: DisputeRecord): void {
+    if (!this.databaseService?.isConfigured()) return;
+    void this.databaseService.upsertState('disputes', d.id, d).catch(() => {});
+  }
 
   private resolveSlaMinutes(category: DisputeCategory): number {
     if (category === 'harassment_safety') return 5; // SUP-02: 5 min safety SLA
@@ -121,6 +140,7 @@ export class DisputesTrustService {
     };
 
     this.disputesById.set(record.id, record);
+    this.persistDispute(record);
     this.auditLogService.record({
       actorId: openedByUserId,
       actorRole: 'user',
@@ -202,6 +222,7 @@ export class DisputesTrustService {
     dispute.resolutionReason = input.reason.trim();
     dispute.resolvedByUserId = adminId;
     dispute.updatedAtUtc = new Date().toISOString();
+    this.persistDispute(dispute);
 
     this.auditLogService.record({
       actorId: adminId,
@@ -274,6 +295,9 @@ export class DisputesTrustService {
     };
     list.push(strike);
     this.strikesByStepperId.set(stepperUserId, list);
+    if (this.databaseService?.isConfigured()) {
+      void this.databaseService.upsertState('strikes', stepperUserId, list).catch(() => {});
+    }
 
     let resultingTier =
       this.verificationService.getStepperCaseByUserId(stepperUserId)?.trustTier ?? 'Probationary';

@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { AuditLogService } from '../audit/audit-log.service';
+import { DatabaseService } from '../database/database.service';
 import { OpsService } from '../ops/ops.service';
 import { PaymentsService } from '../payments/payments.service';
 
@@ -45,7 +46,7 @@ export interface PilotFeedbackEntry {
 }
 
 @Injectable()
-export class PilotService {
+export class PilotService implements OnModuleInit {
   private readonly vendorChecklists = new Map<string, VendorOnboardingChecklist>();
   private readonly stepperChecklists = new Map<string, StepperOnboardingChecklist>();
   private readonly incidents = new Map<string, PilotIncident>();
@@ -55,7 +56,70 @@ export class PilotService {
     private readonly opsService: OpsService,
     private readonly paymentsService: PaymentsService,
     private readonly auditLogService: AuditLogService,
+    @Optional() private readonly databaseService?: DatabaseService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    if (!this.databaseService?.isConfigured()) return;
+    try {
+      const checks = await this.databaseService.query<{
+        entity_type: 'vendor' | 'stepper';
+        entity_id: string;
+        checklist_json: VendorOnboardingChecklist | StepperOnboardingChecklist;
+      }>('SELECT entity_type, entity_id, checklist_json FROM pilot_checklists');
+      for (const r of checks.rows) {
+        if (r.entity_type === 'vendor') {
+          this.vendorChecklists.set(r.entity_id, r.checklist_json as VendorOnboardingChecklist);
+        } else {
+          this.stepperChecklists.set(r.entity_id, r.checklist_json as StepperOnboardingChecklist);
+        }
+      }
+      const incs = await this.databaseService.query<{
+        id: string;
+        severity: PilotIncident['severity'];
+        category: string;
+        summary: string;
+        owner: string;
+        status: PilotIncident['status'];
+        resolution_notes: string | null;
+        created_at: Date;
+        updated_at: Date;
+      }>('SELECT * FROM pilot_incidents ORDER BY created_at ASC');
+      for (const r of incs.rows) {
+        this.incidents.set(r.id, {
+          id: r.id,
+          severity: r.severity,
+          category: r.category,
+          summary: r.summary,
+          owner: r.owner,
+          status: r.status,
+          resolutionNotes: r.resolution_notes,
+          createdAtUtc: new Date(r.created_at).toISOString(),
+          updatedAtUtc: new Date(r.updated_at).toISOString(),
+        });
+      }
+      const fbs = await this.databaseService.query<{
+        id: string;
+        role: PilotFeedbackEntry['role'];
+        rating: number;
+        comment: string;
+        testimonial_consent: boolean;
+        created_at: Date;
+      }>('SELECT * FROM pilot_feedback ORDER BY created_at ASC');
+      for (const r of fbs.rows) {
+        this.feedback.push({
+          id: r.id,
+          role: r.role,
+          rating: r.rating,
+          comment: r.comment,
+          testimonialConsent: r.testimonial_consent,
+          createdAtUtc: new Date(r.created_at).toISOString(),
+        });
+      }
+    } catch {
+      // Tables may not exist yet
+    }
+  }
 
   getClosedPilotConfig() {
     return {
@@ -107,6 +171,16 @@ export class PilotService {
       updatedAtUtc: new Date().toISOString(),
     };
     this.vendorChecklists.set(vendorId, updated);
+    if (this.databaseService?.isConfigured()) {
+      void this.databaseService
+        .query(
+          `INSERT INTO pilot_checklists (entity_type, entity_id, checklist_json, updated_at)
+           VALUES ('vendor', $1, $2::jsonb, NOW())
+           ON CONFLICT (entity_type, entity_id) DO UPDATE SET checklist_json = EXCLUDED.checklist_json, updated_at = NOW()`,
+          [vendorId, JSON.stringify(updated)],
+        )
+        .catch(() => {});
+    }
     this.auditLogService.record({
       actorId,
       actorRole,
@@ -154,6 +228,16 @@ export class PilotService {
       updatedAtUtc: new Date().toISOString(),
     };
     this.stepperChecklists.set(stepperUserId, updated);
+    if (this.databaseService?.isConfigured()) {
+      void this.databaseService
+        .query(
+          `INSERT INTO pilot_checklists (entity_type, entity_id, checklist_json, updated_at)
+           VALUES ('stepper', $1, $2::jsonb, NOW())
+           ON CONFLICT (entity_type, entity_id) DO UPDATE SET checklist_json = EXCLUDED.checklist_json, updated_at = NOW()`,
+          [stepperUserId, JSON.stringify(updated)],
+        )
+        .catch(() => {});
+    }
     this.auditLogService.record({
       actorId,
       actorRole,
@@ -203,6 +287,15 @@ export class PilotService {
       updatedAtUtc: now,
     };
     this.incidents.set(inc.id, inc);
+    if (this.databaseService?.isConfigured()) {
+      void this.databaseService
+        .query(
+          `INSERT INTO pilot_incidents (id, severity, category, summary, owner, status, resolution_notes, created_at, updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [inc.id, inc.severity, inc.category, inc.summary, inc.owner, inc.status, inc.resolutionNotes, inc.createdAtUtc, inc.updatedAtUtc],
+        )
+        .catch(() => {});
+    }
     this.auditLogService.record({
       actorId,
       actorRole,
@@ -229,6 +322,14 @@ export class PilotService {
     inc.status = status;
     inc.resolutionNotes = resolutionNotes.trim();
     inc.updatedAtUtc = new Date().toISOString();
+    if (this.databaseService?.isConfigured()) {
+      void this.databaseService
+        .query(
+          'UPDATE pilot_incidents SET status = $1, resolution_notes = $2, updated_at = $3 WHERE id = $4',
+          [inc.status, inc.resolutionNotes, inc.updatedAtUtc, inc.id],
+        )
+        .catch(() => {});
+    }
 
     this.auditLogService.record({
       actorId,
@@ -265,6 +366,14 @@ export class PilotService {
       createdAtUtc: new Date().toISOString(),
     };
     this.feedback.push(entry);
+    if (this.databaseService?.isConfigured()) {
+      void this.databaseService
+        .query(
+          'INSERT INTO pilot_feedback (id, role, rating, comment, testimonial_consent, created_at) VALUES ($1,$2,$3,$4,$5,$6)',
+          [entry.id, entry.role, entry.rating, entry.comment, entry.testimonialConsent, entry.createdAtUtc],
+        )
+        .catch(() => {});
+    }
     return entry;
   }
 

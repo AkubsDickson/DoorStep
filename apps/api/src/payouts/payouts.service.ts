@@ -4,10 +4,13 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { formatPesewasToGhs } from '@doorstep/design-tokens';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { AuditLogService } from '../audit/audit-log.service';
+import { DatabaseService } from '../database/database.service';
 import { JobsService } from '../jobs/jobs.service';
 import { LedgerService } from '../payments/ledger.service';
 import { VerificationService } from '../verification/verification.service';
@@ -54,7 +57,7 @@ const DAILY_AUTO_PAYOUT_MIN_PESEWAS = 2000; // PAY-05: GH₵20.00
 const GUARANTEE_POOL_PER_JOB_PESEWAS = 10; // SUP-06: GH₵0.10 per completed job
 
 @Injectable()
-export class PayoutsService {
+export class PayoutsService implements OnModuleInit {
   private readonly earningsByJobId = new Map<string, StepperJobEarningRecord>();
   private readonly payoutsById = new Map<string, PayoutRecord>();
   private readonly payoutIdByIdempotencyKey = new Map<string, string>();
@@ -67,7 +70,45 @@ export class PayoutsService {
     private readonly verificationService: VerificationService,
     private readonly ledgerService: LedgerService,
     private readonly auditLogService: AuditLogService,
+    @Optional() private readonly databaseService?: DatabaseService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    if (!this.databaseService?.isConfigured()) return;
+    for (const { payload } of await this.databaseService.loadStateNamespace<StepperJobEarningRecord>('stepper_earnings')) {
+      this.earningsByJobId.set(payload.jobId, payload);
+    }
+    for (const { payload } of await this.databaseService.loadStateNamespace<PayoutRecord>('payouts')) {
+      this.payoutsById.set(payload.id, payload);
+      this.payoutIdByIdempotencyKey.set(`${payload.stepperUserId}:${payload.idempotencyKey}`, payload.id);
+    }
+    for (const { payload } of await this.databaseService.loadStateNamespace<PayoutBatchRecord>('payout_batches')) {
+      this.batches.push(payload);
+    }
+    const poolRows = await this.databaseService.loadStateNamespace<{
+      balancePesewas: number;
+      disbursedPesewas: number;
+    }>('guarantee_pool_meta');
+    if (poolRows[0]) {
+      this.guaranteePoolBalancePesewas = poolRows[0].payload.balancePesewas;
+      this.guaranteePoolDisbursedPesewas = poolRows[0].payload.disbursedPesewas;
+    }
+  }
+
+  private persistEarning(rec: StepperJobEarningRecord): void {
+    if (!this.databaseService?.isConfigured()) return;
+    void this.databaseService.upsertState('stepper_earnings', rec.jobId, rec).catch(() => {});
+  }
+
+  private persistPool(): void {
+    if (!this.databaseService?.isConfigured()) return;
+    void this.databaseService
+      .upsertState('guarantee_pool_meta', 'singleton', {
+        balancePesewas: this.guaranteePoolBalancePesewas,
+        disbursedPesewas: this.guaranteePoolDisbursedPesewas,
+      })
+      .catch(() => {});
+  }
 
   /**
    * Releases completed job earnings into Stepper available wallet ONCE and allocates
@@ -101,6 +142,7 @@ export class PayoutsService {
     };
 
     this.earningsByJobId.set(job.id, record);
+    this.persistEarning(record);
 
     // SUP-06: Allocate GH₵0.10 from service_fee_revenue to guarantee_pool (balanced journal)
     this.ledgerService.recordJournal({
@@ -124,7 +166,7 @@ export class PayoutsService {
       ],
     });
     this.guaranteePoolBalancePesewas += GUARANTEE_POOL_PER_JOB_PESEWAS;
-
+    this.persistPool();
     return record;
   }
 
@@ -307,6 +349,10 @@ export class PayoutsService {
 
     this.payoutsById.set(payoutId, payout);
     this.payoutIdByIdempotencyKey.set(`${stepperUserId}:${key}`, payoutId);
+    if (this.databaseService?.isConfigured()) {
+      void this.databaseService.upsertState('payouts', payout.id, payout).catch(() => {});
+      for (const item of availableItems) this.persistEarning(item);
+    }
     this.batches.push({
       id: batchId,
       batchMode: 'manual',

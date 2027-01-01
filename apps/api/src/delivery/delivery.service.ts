@@ -3,9 +3,12 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { AuditLogService } from '../audit/audit-log.service';
+import { DatabaseService } from '../database/database.service';
 import { JobsService } from '../jobs/jobs.service';
 import { MatchingService } from '../matching/matching.service';
 import { StorageService } from '../storage/storage.service';
@@ -45,7 +48,7 @@ export interface SafetyReportRecord {
 }
 
 @Injectable()
-export class DeliveryService {
+export class DeliveryService implements OnModuleInit {
   private readonly proofsByJobId = new Map<string, JobProofRecord>();
   private readonly messagesByJobId = new Map<string, MaskedJobMessage[]>();
   private readonly locationPingsByJobId = new Map<
@@ -60,8 +63,27 @@ export class DeliveryService {
     private readonly matchingService: MatchingService,
     private readonly storageService: StorageService,
     private readonly auditLogService: AuditLogService,
+    @Optional() private readonly databaseService?: DatabaseService,
   ) {
     this.codeSalt = process.env.JWT_REFRESH_SECRET || randomBytes(16).toString('hex');
+  }
+
+  async onModuleInit(): Promise<void> {
+    if (!this.databaseService?.isConfigured()) return;
+    for (const { key, payload } of await this.databaseService.loadStateNamespace<JobProofRecord>('job_proofs')) {
+      this.proofsByJobId.set(key, payload);
+    }
+    for (const { key, payload } of await this.databaseService.loadStateNamespace<MaskedJobMessage[]>('job_messages')) {
+      this.messagesByJobId.set(key, payload);
+    }
+    for (const { payload } of await this.databaseService.loadStateNamespace<SafetyReportRecord>('safety_reports')) {
+      this.safetyReports.push(payload);
+    }
+  }
+
+  private persistProof(proof: JobProofRecord): void {
+    if (!this.databaseService?.isConfigured()) return;
+    void this.databaseService.upsertState('job_proofs', proof.jobId, proof).catch(() => {});
   }
 
   private hashCode(jobId: string, code: string): string {
@@ -87,7 +109,7 @@ export class DeliveryService {
       deliveryOtp = String(((Number(pickupCode) + 137) % 9000) + 1000);
     }
 
-    this.proofsByJobId.set(job.id, {
+    const proof: JobProofRecord = {
       jobId: job.id,
       pickupCodeHash: this.hashCode(job.id, pickupCode),
       pickupCodeAttemptsRemaining: 5,
@@ -100,7 +122,9 @@ export class DeliveryService {
       deliveryConfirmedAtUtc: null,
       overrideByAdminId: null,
       overrideReason: null,
-    });
+    };
+    this.proofsByJobId.set(job.id, proof);
+    this.persistProof(proof);
 
     return {
       job,
@@ -181,6 +205,7 @@ export class DeliveryService {
     proof.pickupPhotoObjectKey = storedPhoto.objectKey;
     proof.sealNumber = input.sealNumber?.trim() || null;
     proof.pickupConfirmedAtUtc = new Date().toISOString();
+    this.persistProof(proof);
 
     this.jobsService.transitionJobState({
       jobId,
@@ -258,6 +283,7 @@ export class DeliveryService {
     }
 
     proof.deliveryConfirmedAtUtc = new Date().toISOString();
+    this.persistProof(proof);
     const updated = this.jobsService.transitionJobState({
       jobId,
       toStatus: 'DELIVERED',
@@ -289,6 +315,7 @@ export class DeliveryService {
       proof.overrideByAdminId = adminUserId;
       proof.overrideReason = reason.trim();
       proof.deliveryConfirmedAtUtc = new Date().toISOString();
+    this.persistProof(proof);
     }
 
     const updated = this.jobsService.transitionJobState({
@@ -378,6 +405,9 @@ export class DeliveryService {
     const list = this.messagesByJobId.get(job.id) ?? [];
     list.push(msg);
     this.messagesByJobId.set(job.id, list);
+    if (this.databaseService?.isConfigured()) {
+      void this.databaseService.upsertState('job_messages', job.id, list).catch(() => {});
+    }
     return msg;
   }
 
@@ -402,6 +432,9 @@ export class DeliveryService {
       createdAtUtc: new Date().toISOString(),
     };
     this.safetyReports.push(report);
+    if (this.databaseService?.isConfigured()) {
+      void this.databaseService.upsertState('safety_reports', report.id, report).catch(() => {});
+    }
 
     this.auditLogService.record({
       actorId: input.reporterUserId,

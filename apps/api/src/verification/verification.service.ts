@@ -1,7 +1,8 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AuditLogService } from '../audit/audit-log.service';
 import { AuthService, normalizeGhanaPhone } from '../auth/auth.service';
+import { DatabaseService } from '../database/database.service';
 import { StorageService } from '../storage/storage.service';
 
 export type VerificationStatus =
@@ -53,7 +54,7 @@ export interface StepperVerificationCase {
 }
 
 @Injectable()
-export class VerificationService {
+export class VerificationService implements OnModuleInit {
   private readonly casesById = new Map<string, StepperVerificationCase>();
   private readonly caseIdByUserId = new Map<string, string>();
   private readonly idHashIndex = new Map<string, string>(); // hash -> userId
@@ -63,8 +64,24 @@ export class VerificationService {
     private readonly authService: AuthService,
     private readonly storageService: StorageService,
     private readonly auditLogService: AuditLogService,
+    @Optional() private readonly databaseService?: DatabaseService,
   ) {
     this.hashSalt = process.env.JWT_REFRESH_SECRET || randomBytes(16).toString('hex');
+  }
+
+  async onModuleInit(): Promise<void> {
+    if (!this.databaseService?.isConfigured()) return;
+    const saved = await this.databaseService.loadStateNamespace<StepperVerificationCase>('verification_cases');
+    for (const { payload } of saved) {
+      this.casesById.set(payload.id, payload);
+      this.caseIdByUserId.set(payload.userId, payload.id);
+      this.idHashIndex.set(payload.studentIdNumberHash, payload.userId);
+    }
+  }
+
+  private persistCase(record: StepperVerificationCase): void {
+    if (!this.databaseService?.isConfigured()) return;
+    void this.databaseService.upsertState('verification_cases', record.id, record).catch(() => {});
   }
 
   private hashStudentId(studentIdNumber: string): string {
@@ -149,6 +166,7 @@ export class VerificationService {
 
     this.casesById.set(record.id, record);
     this.caseIdByUserId.set(userId, record.id);
+    this.persistCase(record);
 
     this.auditLogService.record({
       actorId: userId,
@@ -199,6 +217,7 @@ export class VerificationService {
 
     vCase.documents = vCase.documents.filter((d) => d.documentType !== input.documentType);
     vCase.documents.push(doc);
+    this.persistCase(vCase);
     return doc;
   }
 
@@ -235,6 +254,7 @@ export class VerificationService {
       Suspended: 0,
     };
     vCase.maxItemValuePesewas = caps[tier];
+    this.persistCase(vCase);
     return vCase;
   }
 
@@ -316,6 +336,7 @@ export class VerificationService {
       afterJson: { status: vCase.status, expiresAtUtc: vCase.expiresAtUtc },
     });
 
+    this.persistCase(vCase);
     return vCase;
   }
 }

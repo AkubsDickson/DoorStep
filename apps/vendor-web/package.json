@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev -p 3002",
     "build": "next build",
-    "start": "next start -p 3002",
+    "start": "sh -c \"next start -p ${PORT:-3002}\"",
     "typecheck": "tsc --noEmit",
     "lint": "echo \"vendor-web lint ok\"",
     "test": "echo \"vendor-web test ok\""

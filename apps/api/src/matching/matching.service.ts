@@ -4,10 +4,13 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { formatPesewasToGhs } from '@doorstep/design-tokens';
 import { randomUUID } from 'node:crypto';
 import { AuthService } from '../auth/auth.service';
+import { DatabaseService } from '../database/database.service';
 import { JobsService, type JobRecord } from '../jobs/jobs.service';
 import { VerificationService } from '../verification/verification.service';
 
@@ -48,7 +51,7 @@ export interface JobOfferCard {
 }
 
 @Injectable()
-export class MatchingService {
+export class MatchingService implements OnModuleInit {
   private readonly presenceByUser = new Map<string, StepperPresence>();
   private readonly offersByJobId = new Map<string, JobOfferCard[]>();
   private readonly acceptedJobLocks = new Set<string>();
@@ -57,7 +60,33 @@ export class MatchingService {
     private readonly authService: AuthService,
     private readonly verificationService: VerificationService,
     private readonly jobsService: JobsService,
+    @Optional() private readonly databaseService?: DatabaseService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    if (!this.databaseService?.isConfigured()) return;
+    for (const { payload } of await this.databaseService.loadStateNamespace<StepperPresence>('stepper_presence')) {
+      this.presenceByUser.set(payload.userId, payload);
+    }
+    for (const { key, payload } of await this.databaseService.loadStateNamespace<JobOfferCard[]>('job_offers')) {
+      this.offersByJobId.set(key, payload);
+      if (payload.some((o) => o.response === 'accepted')) {
+        this.acceptedJobLocks.add(key);
+      }
+    }
+  }
+
+  private persistPresence(p: StepperPresence): void {
+    if (!this.databaseService?.isConfigured()) return;
+    void this.databaseService.upsertState('stepper_presence', p.userId, p).catch(() => {});
+  }
+
+  private persistOffers(jobId: string): void {
+    if (!this.databaseService?.isConfigured()) return;
+    void this.databaseService
+      .upsertState('job_offers', jobId, this.offersByJobId.get(jobId) ?? [])
+      .catch(() => {});
+  }
 
   /**
    * Enforces pilot operating hours: 07:00–23:00 Africa/Accra (UTC+0).
@@ -103,6 +132,7 @@ export class MatchingService {
       lastUpdatedUtc: new Date().toISOString(),
     };
     this.presenceByUser.set(userId, presence);
+    this.persistPresence(presence);
     return presence;
   }
 
@@ -124,6 +154,7 @@ export class MatchingService {
     }
     existing.isOnline = false;
     existing.lastUpdatedUtc = new Date().toISOString();
+    this.persistPresence(existing);
     return existing;
   }
 
@@ -239,6 +270,7 @@ export class MatchingService {
     }));
 
     this.offersByJobId.set(jobId, [...existingOffers, ...newOffers]);
+    this.persistOffers(jobId);
     return newOffers;
   }
 
@@ -283,7 +315,9 @@ export class MatchingService {
     const presence = this.presenceByUser.get(stepperUserId);
     if (presence) {
       presence.activeJobCount += 1;
+      this.persistPresence(presence);
     }
+    this.persistOffers(jobId);
 
     const job = this.jobsService.transitionJobState({
       jobId,

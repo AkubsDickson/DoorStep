@@ -21,6 +21,7 @@ describe('Live Infrastructure Adapters (PostgreSQL, Cloudflare R2/S3, Paystack)'
       '0003_phase3_payments_ledger.sql',
       '0004_phase4_matching_custody_delivery.sql',
       '0005_phase5_payouts_ratings_disputes_trust.sql',
+      '0006_persistence_and_admin_auth.sql',
     ]);
   });
 

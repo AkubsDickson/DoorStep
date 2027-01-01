@@ -4,12 +4,16 @@ import {
   ExecutionContext,
   ForbiddenException,
   Injectable,
+  OnModuleInit,
+  Optional,
   SetMetadata,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Request } from 'express';
+import { DatabaseService } from '../database/database.service';
+import { SmsService } from '../notifications/sms.service';
 
 export type DoorstepRole =
   | 'recipient'
@@ -77,7 +81,7 @@ export function normalizeGhanaPhone(raw: string): string {
 }
 
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleInit {
   private readonly usersById = new Map<string, UserRecord>();
   private readonly userIdByPhone = new Map<string, string>();
   private readonly otpChallenges = new Map<string, OtpChallenge>();
@@ -87,9 +91,49 @@ export class AuthService {
   private readonly accessSecret: string;
   private readonly otpSalt: string;
 
-  constructor() {
+  constructor(
+    @Optional() private readonly smsService?: SmsService,
+    @Optional() private readonly databaseService?: DatabaseService,
+  ) {
     this.accessSecret = process.env.JWT_ACCESS_SECRET || randomBytes(32).toString('hex');
     this.otpSalt = process.env.JWT_REFRESH_SECRET || randomBytes(16).toString('hex');
+  }
+
+  async onModuleInit(): Promise<void> {
+    if (!this.databaseService?.isConfigured()) return;
+    const savedUsers = await this.databaseService.loadStateNamespace<
+      Omit<UserRecord, 'roles'> & { roles: DoorstepRole[] }
+    >('auth_users');
+    for (const { payload } of savedUsers) {
+      const rec: UserRecord = { ...payload, roles: new Set(payload.roles) };
+      this.usersById.set(rec.id, rec);
+      this.userIdByPhone.set(rec.phoneE164, rec.id);
+    }
+    try {
+      const tokens = await this.databaseService.query<{
+        token_hash: string;
+        user_id: string;
+        expires_at: Date;
+        revoked_at: Date | null;
+      }>('SELECT token_hash, user_id, expires_at, revoked_at FROM refresh_tokens WHERE revoked_at IS NULL');
+      for (const r of tokens.rows) {
+        this.refreshTokens.set(r.token_hash, {
+          tokenHash: r.token_hash,
+          userId: r.user_id,
+          expiresAtMs: new Date(r.expires_at).getTime(),
+          revokedAtMs: r.revoked_at ? new Date(r.revoked_at).getTime() : null,
+        });
+      }
+    } catch {
+      // Ignore before migration
+    }
+  }
+
+  private persistUser(user: UserRecord): void {
+    if (!this.databaseService?.isConfigured()) return;
+    void this.databaseService
+      .upsertState('auth_users', user.id, { ...user, roles: Array.from(user.roles) })
+      .catch(() => {});
   }
 
   private hashValue(value: string): string {
@@ -99,22 +143,46 @@ export class AuthService {
   requestOtp(rawPhone: string): { phoneE164: string; expiresInSeconds: number; devPreviewOtp?: string } {
     const phoneE164 = normalizeGhanaPhone(rawPhone);
     const otp = String(randomInt(100000, 1000000));
+    const otpHash = this.hashValue(otp);
+    const expiresAtMs = Date.now() + 5 * 60 * 1000;
+
     this.otpChallenges.set(phoneE164, {
       phoneE164,
-      otpHash: this.hashValue(otp),
-      expiresAtMs: Date.now() + 5 * 60 * 1000,
+      otpHash,
+      expiresAtMs,
       attemptsRemaining: 5,
     });
 
-    const isLocalOrTest =
-      process.env.NODE_ENV === 'test' ||
-      process.env.APP_ENV === 'local' ||
-      !process.env.APP_ENV;
+    if (this.databaseService?.isConfigured()) {
+      void this.databaseService
+        .query(
+          `INSERT INTO otp_challenges (phone_e164, otp_hash, attempts_remaining, expires_at)
+           VALUES ($1, $2, 5, $3)
+           ON CONFLICT (phone_e164) DO UPDATE SET
+             otp_hash = EXCLUDED.otp_hash,
+             attempts_remaining = 5,
+             expires_at = EXCLUDED.expires_at`,
+          [phoneE164, otpHash, new Date(expiresAtMs).toISOString()],
+        )
+        .catch(() => {});
+    }
+
+    if (this.smsService) {
+      void this.smsService.sendSms(
+        phoneE164,
+        `Your Doorstep login code is ${otp}. Expires in 5 minutes. Never share this code.`,
+      );
+    }
+
+    const appEnv = process.env.APP_ENV?.trim();
+    const isStagingOrProd = appEnv === 'staging' || appEnv === 'production';
+    const allowPreview =
+      !isStagingOrProd && (process.env.NODE_ENV === 'test' || appEnv === 'local' || !appEnv);
 
     return {
       phoneE164,
       expiresInSeconds: 300,
-      ...(isLocalOrTest ? { devPreviewOtp: otp } : {}),
+      ...(allowPreview ? { devPreviewOtp: otp } : {}),
     };
   }
 
@@ -171,6 +239,7 @@ export class AuthService {
       };
       this.usersById.set(user.id, user);
       this.userIdByPhone.set(phoneE164, user.id);
+      this.persistUser(user);
     }
 
     return this.issueTokens(user);
@@ -209,6 +278,7 @@ export class AuthService {
         user.roles.add(r);
       }
     }
+    this.persistUser(user);
     const { accessToken } = this.issueTokens(user);
     return { accessToken, user };
   }
@@ -218,6 +288,7 @@ export class AuthService {
     if (!user) throw new BadRequestException('User not found.');
     user.roles.add(role);
     user.updatedAtUtc = new Date().toISOString();
+    this.persistUser(user);
   }
 
   revokeRole(userId: string, role: DoorstepRole): void {
@@ -225,6 +296,7 @@ export class AuthService {
     if (!user) throw new BadRequestException('User not found.');
     user.roles.delete(role);
     user.updatedAtUtc = new Date().toISOString();
+    this.persistUser(user);
   }
 
   findUserById(userId: string): UserRecord | undefined {
@@ -258,6 +330,7 @@ export class AuthService {
       user.usualPublicMeetingPoint = patch.usualPublicMeetingPoint.trim();
     }
     user.updatedAtUtc = new Date().toISOString();
+    this.persistUser(user);
     return user;
   }
 
@@ -333,12 +406,23 @@ export class AuthService {
     const accessToken = `${payload}.${sig}`;
 
     const refreshToken = randomBytes(32).toString('hex');
-    this.refreshTokens.set(this.hashValue(refreshToken), {
-      tokenHash: this.hashValue(refreshToken),
+    const tokenHash = this.hashValue(refreshToken);
+    const expiresAtMs = Date.now() + 30 * 24 * 60 * 60 * 1000;
+    this.refreshTokens.set(tokenHash, {
+      tokenHash,
       userId: user.id,
-      expiresAtMs: Date.now() + 30 * 24 * 60 * 60 * 1000,
+      expiresAtMs,
       revokedAtMs: null,
     });
+    if (this.databaseService?.isConfigured()) {
+      void this.databaseService
+        .query(
+          `INSERT INTO refresh_tokens (token_hash, user_id, expires_at)
+           VALUES ($1, $2, $3) ON CONFLICT (token_hash) DO NOTHING`,
+          [tokenHash, user.id, new Date(expiresAtMs).toISOString()],
+        )
+        .catch(() => {});
+    }
 
     return {
       accessToken,

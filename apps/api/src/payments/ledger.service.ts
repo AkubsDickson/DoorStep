@@ -1,5 +1,6 @@
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import { Injectable, InternalServerErrorException, OnModuleInit, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { DatabaseService } from '../database/database.service';
 
 export type LedgerAccountType =
   | 'recipient_payment'
@@ -36,8 +37,18 @@ export interface JournalLineInput {
 }
 
 @Injectable()
-export class LedgerService {
+export class LedgerService implements OnModuleInit {
   private readonly entries: LedgerEntryRecord[] = [];
+
+  constructor(@Optional() private readonly databaseService?: DatabaseService) {}
+
+  async onModuleInit(): Promise<void> {
+    if (!this.databaseService?.isConfigured()) return;
+    const saved = await this.databaseService.loadStateNamespace<LedgerEntryRecord>('ledger_entries');
+    for (const { payload } of saved) {
+      this.entries.push(Object.freeze(payload));
+    }
+  }
 
   /**
    * Appends a balanced double-entry journal in integer pesewas.
@@ -91,6 +102,11 @@ export class LedgerService {
     );
 
     this.entries.push(...created);
+    if (this.databaseService?.isConfigured()) {
+      for (const entry of created) {
+        void this.databaseService.upsertState('ledger_entries', entry.id, entry).catch(() => {});
+      }
+    }
     return created;
   }
 

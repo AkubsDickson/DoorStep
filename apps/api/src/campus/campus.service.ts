@@ -1,4 +1,5 @@
-import { Injectable, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleInit, Optional } from '@nestjs/common';
+import { DatabaseService } from '../database/database.service';
 
 export interface CampusRecord {
   id: string;
@@ -67,8 +68,110 @@ export class CampusService implements OnModuleInit {
   private readonly places = new Map<string, PlaceRecord>();
   private readonly zonePrices = new Map<string, ZonePriceRecord>();
 
-  onModuleInit(): void {
+  constructor(@Optional() private readonly databaseService?: DatabaseService) {}
+
+  async onModuleInit(): Promise<void> {
     this.seedUgLegonPilot();
+    if (this.databaseService?.isConfigured()) {
+      await this.syncSeedToPostgres();
+    }
+  }
+
+  /**
+   * Idempotently persists seeded UG Legon campuses, zones, places, and zone_prices
+   * into PostgreSQL using ON CONFLICT DO UPDATE.
+   */
+  async syncSeedToPostgres(): Promise<void> {
+    if (!this.databaseService?.isConfigured()) return;
+    try {
+      const campusUuidByLocalId = new Map<string, string>();
+      for (const c of this.campuses.values()) {
+        const res = await this.databaseService.query<{ id: string }>(
+          `INSERT INTO campuses (code, name, short_name, city, country_code, timezone, status, operating_start, operating_end, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
+           ON CONFLICT (code) DO UPDATE SET
+             name = EXCLUDED.name,
+             short_name = EXCLUDED.short_name,
+             status = EXCLUDED.status,
+             operating_start = EXCLUDED.operating_start,
+             operating_end = EXCLUDED.operating_end,
+             updated_at = NOW()
+           RETURNING id`,
+          [c.code, c.name, c.shortName, c.city, c.countryCode, c.timezone, c.status, c.operatingStart, c.operatingEnd],
+        );
+        campusUuidByLocalId.set(c.id, res.rows[0].id);
+      }
+
+      const zoneUuidByLocalId = new Map<string, string>();
+      for (const z of this.zones.values()) {
+        const campusUuid = campusUuidByLocalId.get(z.campusId);
+        if (!campusUuid) continue;
+        const res = await this.databaseService.query<{ id: string }>(
+          `INSERT INTO zones (campus_id, code, name, status, needs_field_verification, updated_at)
+           VALUES ($1, $2, $3, $4, $5, NOW())
+           ON CONFLICT (campus_id, code) DO UPDATE SET
+             name = EXCLUDED.name,
+             status = EXCLUDED.status,
+             needs_field_verification = EXCLUDED.needs_field_verification,
+             updated_at = NOW()
+           RETURNING id`,
+          [campusUuid, z.code, z.name, z.status, z.needsFieldVerification],
+        );
+        zoneUuidByLocalId.set(z.id, res.rows[0].id);
+      }
+
+      for (const p of this.places.values()) {
+        const campusUuid = campusUuidByLocalId.get(p.campusId);
+        const zoneUuid = zoneUuidByLocalId.get(p.zoneId);
+        if (!campusUuid || !zoneUuid) continue;
+        await this.databaseService.query(
+          `INSERT INTO places (campus_id, zone_id, code, name, aliases, place_type, public_meeting_point, access_notes, is_public_meetpoint, needs_field_verification, status, updated_at)
+           VALUES ($1, $2, $3, $4, $5::text[], $6, $7, $8, $9, $10, $11, NOW())
+           ON CONFLICT (campus_id, code) DO UPDATE SET
+             zone_id = EXCLUDED.zone_id,
+             name = EXCLUDED.name,
+             aliases = EXCLUDED.aliases,
+             public_meeting_point = EXCLUDED.public_meeting_point,
+             access_notes = EXCLUDED.access_notes,
+             needs_field_verification = EXCLUDED.needs_field_verification,
+             status = EXCLUDED.status,
+             updated_at = NOW()`,
+          [
+            campusUuid,
+            zoneUuid,
+            p.code,
+            p.name,
+            p.aliases,
+            p.placeType,
+            p.publicMeetingPoint,
+            p.accessNotes,
+            p.isPublicMeetpoint,
+            p.needsFieldVerification,
+            p.status,
+          ],
+        );
+      }
+
+      for (const zp of this.zonePrices.values()) {
+        const campusUuid = campusUuidByLocalId.get(zp.campusId);
+        const fromUuid = zoneUuidByLocalId.get(zp.fromZoneId);
+        const toUuid = zoneUuidByLocalId.get(zp.toZoneId);
+        if (!campusUuid || !fromUuid || !toUuid) continue;
+        const existing = await this.databaseService.query<{ id: string }>(
+          'SELECT id FROM zone_prices WHERE campus_id = $1 AND from_zone_id = $2 AND to_zone_id = $3 LIMIT 1',
+          [campusUuid, fromUuid, toUuid],
+        );
+        if (existing.rows.length === 0) {
+          await this.databaseService.query(
+            `INSERT INTO zone_prices (campus_id, from_zone_id, to_zone_id, base_fee_pesewas, min_fee_pesewas, max_fee_pesewas, reason, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'system:seed')`,
+            [campusUuid, fromUuid, toUuid, zp.baseFeePesewas, zp.minFeePesewas, zp.maxFeePesewas, zp.reason],
+          );
+        }
+      }
+    } catch {
+      // Tables may not be migrated yet in early boot
+    }
   }
 
   /**

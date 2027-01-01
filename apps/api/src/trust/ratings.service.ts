@@ -4,10 +4,13 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { AuditLogService } from '../audit/audit-log.service';
 import { AuthService } from '../auth/auth.service';
+import { DatabaseService } from '../database/database.service';
 import { JobsService } from '../jobs/jobs.service';
 import { VerificationService } from '../verification/verification.service';
 
@@ -33,7 +36,7 @@ export interface RatingRecord {
 }
 
 @Injectable()
-export class RatingsService {
+export class RatingsService implements OnModuleInit {
   private readonly ratingsById = new Map<string, RatingRecord>();
   private readonly uniqueKeyIndex = new Set<string>(); // jobId:raterUserId:targetType
 
@@ -42,7 +45,21 @@ export class RatingsService {
     private readonly authService: AuthService,
     private readonly verificationService: VerificationService,
     private readonly auditLogService: AuditLogService,
+    @Optional() private readonly databaseService?: DatabaseService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    if (!this.databaseService?.isConfigured()) return;
+    for (const { payload } of await this.databaseService.loadStateNamespace<RatingRecord>('ratings')) {
+      this.ratingsById.set(payload.id, payload);
+      this.uniqueKeyIndex.add(`${payload.jobId}:${payload.raterUserId}:${payload.targetType}`);
+    }
+  }
+
+  private persistRating(record: RatingRecord): void {
+    if (!this.databaseService?.isConfigured()) return;
+    void this.databaseService.upsertState('ratings', record.id, record).catch(() => {});
+  }
 
   submitRating(
     jobId: string,
@@ -105,6 +122,7 @@ export class RatingsService {
 
     this.uniqueKeyIndex.add(dedupeKey);
     this.ratingsById.set(record.id, record);
+    this.persistRating(record);
     return record;
   }
 
@@ -128,6 +146,7 @@ export class RatingsService {
 
     const prev = rating.testimonialStatus;
     rating.testimonialStatus = decision;
+    this.persistRating(rating);
 
     this.auditLogService.record({
       actorId: adminId,
@@ -152,6 +171,7 @@ export class RatingsService {
     rating.testimonialConsent = false;
     rating.testimonialStatus = 'withdrawn';
     rating.testimonialWithdrawnAtUtc = new Date().toISOString();
+    this.persistRating(rating);
     return rating;
   }
 

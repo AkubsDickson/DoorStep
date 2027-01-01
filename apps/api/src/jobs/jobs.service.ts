@@ -3,11 +3,15 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AuditLogService } from '../audit/audit-log.service';
 import { normalizeGhanaPhone } from '../auth/auth.service';
 import { CampusService } from '../campus/campus.service';
+import { DatabaseService } from '../database/database.service';
+import { SmsService } from '../notifications/sms.service';
 import { PricingService, type PricingSnapshot, type SizeBand } from '../pricing/pricing.service';
 import { VendorService, type VendorCategory } from '../vendors/vendor.service';
 import { assertValidJobTransition, type JobStatus } from './job-state-machine';
@@ -125,7 +129,7 @@ export interface RecipientTrackingView {
 }
 
 @Injectable()
-export class JobsService {
+export class JobsService implements OnModuleInit {
   private readonly jobsById = new Map<string, JobRecord>();
   private readonly jobIdByPublicCode = new Map<string, string>();
   private readonly jobIdByIdempotencyKey = new Map<string, string>();
@@ -139,8 +143,39 @@ export class JobsService {
     private readonly campusService: CampusService,
     private readonly pricingService: PricingService,
     private readonly auditLogService: AuditLogService,
+    @Optional() private readonly smsService?: SmsService,
+    @Optional() private readonly databaseService?: DatabaseService,
   ) {
     this.tokenSalt = process.env.RECIPIENT_LINK_SIGNING_SECRET || randomBytes(16).toString('hex');
+  }
+
+  async onModuleInit(): Promise<void> {
+    if (!this.databaseService?.isConfigured()) return;
+    const savedJobs = await this.databaseService.loadStateNamespace<JobRecord>('jobs');
+    for (const { payload } of savedJobs) {
+      this.jobsById.set(payload.id, payload);
+      this.jobIdByPublicCode.set(payload.publicCode, payload.id);
+      this.jobIdByIdempotencyKey.set(`${payload.vendorId}:${payload.idempotencyKey}`, payload.id);
+    }
+    const savedEvents = await this.databaseService.loadStateNamespace<JobStatusEventRecord[]>('job_events');
+    for (const { key, payload } of savedEvents) {
+      this.eventsByJobId.set(key, payload);
+    }
+    const savedLinks = await this.databaseService.loadStateNamespace<RecipientLinkRecord>('recipient_links');
+    for (const { key, payload } of savedLinks) {
+      this.recipientLinkByJobId.set(key, payload);
+    }
+  }
+
+  private persistJob(job: JobRecord): void {
+    if (!this.databaseService?.isConfigured()) return;
+    void this.databaseService.upsertState('jobs', job.id, job).catch(() => {});
+    const events = this.eventsByJobId.get(job.id) ?? [];
+    void this.databaseService.upsertState('job_events', job.id, events).catch(() => {});
+    const link = this.recipientLinkByJobId.get(job.id);
+    if (link) {
+      void this.databaseService.upsertState('recipient_links', job.id, link).catch(() => {});
+    }
   }
 
   private hashToken(rawToken: string): string {
@@ -325,6 +360,12 @@ export class JobsService {
 
     const baseUrl = process.env.VENDOR_WEB_BASE_URL ?? 'http://localhost:3002';
     const trackingUrl = `${baseUrl}/track/${job.publicCode}?token=${rawToken}`;
+    const smsPreview = this.buildSmsPreview(job, trackingUrl);
+
+    if (this.smsService) {
+      void this.smsService.sendSms(job.recipientPhoneE164, smsPreview);
+    }
+    this.persistJob(job);
 
     return {
       job: this.toSafeVendorJob(job),
@@ -334,7 +375,7 @@ export class JobsService {
         trackingUrl,
         expiresAtUtc: job.paymentExpiresAtUtc,
       },
-      smsPreview: this.buildSmsPreview(job, trackingUrl),
+      smsPreview,
       idempotentReplay: false,
     };
   }
@@ -535,6 +576,7 @@ export class JobsService {
       'system',
       `Verified MoMo payment confirmed (${providerReference}); ready for Stepper matching`,
     );
+    this.persistJob(job);
     return job;
   }
 
@@ -595,6 +637,7 @@ export class JobsService {
     job.updatedAtUtc = new Date().toISOString();
 
     this.appendEvent(job.id, prev, input.toStatus, input.actorId, input.actorRole, input.reason);
+    this.persistJob(job);
     return job;
   }
 }

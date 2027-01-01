@@ -3,10 +3,13 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { AuditLogService } from '../audit/audit-log.service';
 import { AuthService, normalizeGhanaPhone } from '../auth/auth.service';
+import { DatabaseService } from '../database/database.service';
 import { StorageService } from '../storage/storage.service';
 
 export type VendorCategory =
@@ -74,7 +77,7 @@ export interface VendorRecord {
 }
 
 @Injectable()
-export class VendorService {
+export class VendorService implements OnModuleInit {
   private readonly vendorsById = new Map<string, VendorRecord>();
   private readonly vendorIdByUserId = new Map<string, string>();
 
@@ -82,7 +85,26 @@ export class VendorService {
     private readonly authService: AuthService,
     private readonly storageService: StorageService,
     private readonly auditLogService: AuditLogService,
+    @Optional() private readonly databaseService?: DatabaseService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    if (!this.databaseService?.isConfigured()) return;
+    const saved = await this.databaseService.loadStateNamespace<VendorRecord>('vendors');
+    for (const { payload } of saved) {
+      this.vendorsById.set(payload.id, payload);
+      for (const s of payload.staff) {
+        if (s.revokedAtUtc === null) {
+          this.vendorIdByUserId.set(s.userId, payload.id);
+        }
+      }
+    }
+  }
+
+  private persistVendor(vendor: VendorRecord): void {
+    if (!this.databaseService?.isConfigured()) return;
+    void this.databaseService.upsertState('vendors', vendor.id, vendor).catch(() => {});
+  }
 
   onboardVendor(
     ownerUserId: string,
@@ -169,6 +191,7 @@ export class VendorService {
     this.vendorsById.set(vendor.id, vendor);
     this.vendorIdByUserId.set(owner.id, vendor.id);
     this.authService.grantRole(owner.id, 'vendor_owner');
+    this.persistVendor(vendor);
 
     this.auditLogService.record({
       actorId: owner.id,
@@ -210,6 +233,7 @@ export class VendorService {
     vendor.documents = vendor.documents.filter((d) => d.documentType !== input.documentType);
     vendor.documents.push(doc);
     vendor.updatedAtUtc = new Date().toISOString();
+    this.persistVendor(vendor);
     return doc;
   }
 
@@ -259,6 +283,7 @@ export class VendorService {
     vendor.staff = vendor.staff.filter((s) => s.userId !== staffAuth.user.id);
     vendor.staff.push(member);
     this.vendorIdByUserId.set(staffAuth.user.id, vendor.id);
+    this.persistVendor(vendor);
 
     this.auditLogService.record({
       actorId: ownerUserId,
@@ -285,6 +310,7 @@ export class VendorService {
 
     target.revokedAtUtc = new Date().toISOString();
     this.authService.revokeRole(staffUserId, 'vendor_staff');
+    this.persistVendor(vendor);
 
     this.auditLogService.record({
       actorId: ownerUserId,
@@ -371,6 +397,7 @@ export class VendorService {
     vendor.reviewerId = reviewerId;
     vendor.decisionReason = reason.trim();
     vendor.updatedAtUtc = new Date().toISOString();
+    this.persistVendor(vendor);
 
     this.auditLogService.record({
       actorId: reviewerId,

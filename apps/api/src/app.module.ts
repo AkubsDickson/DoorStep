@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AdminController } from './admin/admin.controller';
 import { AdminAuthController } from './admin-auth/admin-auth.controller';
+import { AdminAuthService } from './admin-auth/admin-auth.service';
 import { AuditLogService } from './audit/audit-log.service';
 import { AuthController } from './auth/auth.controller';
 import { AuthService, JwtAuthGuard, RolesGuard } from './auth/auth.service';
@@ -14,6 +15,7 @@ import { HealthService } from './health/health.service';
 import { JobsController } from './jobs/jobs.controller';
 import { JobsService } from './jobs/jobs.service';
 import { MatchingService } from './matching/matching.service';
+import { SmsService } from './notifications/sms.service';
 import { OpsController } from './ops/ops.controller';
 import { OpsService } from './ops/ops.service';
 import { LedgerService } from './payments/ledger.service';
@@ -54,9 +56,11 @@ import { VerificationService } from './verification/verification.service';
   ],
   providers: [
     DatabaseService,
+    SmsService,
     HealthService,
     AuditLogService,
     AuthService,
+    AdminAuthService,
     JwtAuthGuard,
     RolesGuard,
     CampusService,

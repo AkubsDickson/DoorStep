@@ -4,10 +4,13 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AuditLogService } from '../audit/audit-log.service';
 import { normalizeGhanaPhone } from '../auth/auth.service';
+import { DatabaseService } from '../database/database.service';
 import { JobsService } from '../jobs/jobs.service';
 import { LedgerService } from './ledger.service';
 import { PaystackPaymentProvider } from './payment-provider';
@@ -85,7 +88,7 @@ export interface PaystackWebhookPayload {
 }
 
 @Injectable()
-export class PaymentsService {
+export class PaymentsService implements OnModuleInit {
   private readonly paymentsById = new Map<string, PaymentRecord>();
   private readonly paymentIdByReference = new Map<string, string>();
   private readonly paymentIdByIdempotencyKey = new Map<string, string>();
@@ -98,7 +101,31 @@ export class PaymentsService {
     private readonly ledgerService: LedgerService,
     private readonly paystackProvider: PaystackPaymentProvider,
     private readonly auditLogService: AuditLogService,
+    @Optional() private readonly databaseService?: DatabaseService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    if (!this.databaseService?.isConfigured()) return;
+    for (const { payload } of await this.databaseService.loadStateNamespace<PaymentRecord>('payments')) {
+      this.paymentsById.set(payload.id, payload);
+      this.paymentIdByReference.set(payload.providerReference, payload.id);
+      this.paymentIdByIdempotencyKey.set(`${payload.jobId}:${payload.idempotencyKey}`, payload.id);
+    }
+    for (const { payload } of await this.databaseService.loadStateNamespace<WebhookEventRecord>('webhook_events')) {
+      this.webhookEventsByProviderEventId.set(payload.providerEventId, payload);
+    }
+    for (const { payload } of await this.databaseService.loadStateNamespace<RefundRecord>('refunds')) {
+      this.refundsByJobId.set(payload.jobId, payload);
+    }
+    for (const { payload } of await this.databaseService.loadStateNamespace<PaymentExceptionRecord>('payment_exceptions')) {
+      this.exceptions.push(payload);
+    }
+  }
+
+  private persistPayment(record: PaymentRecord): void {
+    if (!this.databaseService?.isConfigured()) return;
+    void this.databaseService.upsertState('payments', record.id, record).catch(() => {});
+  }
 
   async initialisePayment(input: {
     jobId: string;
@@ -160,6 +187,7 @@ export class PaymentsService {
     this.paymentsById.set(record.id, record);
     this.paymentIdByReference.set(record.providerReference, record.id);
     this.paymentIdByIdempotencyKey.set(`${job.id}:${idempotencyKey}`, record.id);
+    this.persistPayment(record);
 
     return {
       payment: record,
@@ -307,6 +335,7 @@ export class PaymentsService {
     payment.status = 'confirmed';
     payment.providerTransactionId = payload.data.id ? String(payload.data.id) : providerReference;
     payment.confirmedAtUtc = new Date().toISOString();
+    this.persistPayment(payment);
 
     this.jobsService.markJobPaidByWebhook(job.id, providerReference);
 
@@ -380,6 +409,10 @@ export class PaymentsService {
 
     this.refundsByJobId.set(job.id, refund);
     payment.status = 'refunded';
+    this.persistPayment(payment);
+    if (this.databaseService?.isConfigured()) {
+      void this.databaseService.upsertState('refunds', refund.id, refund).catch(() => {});
+    }
 
     this.ledgerService.recordFullRefundReversal({
       jobId: job.id,
@@ -445,7 +478,7 @@ export class PaymentsService {
     payloadSha256: string,
     processingStatus: 'processed' | 'duplicate_ignored' | 'exception_flagged',
   ) {
-    this.webhookEventsByProviderEventId.set(providerEventId, {
+    const ev: WebhookEventRecord = {
       id: randomUUID(),
       provider: 'paystack',
       providerEventId,
@@ -454,15 +487,23 @@ export class PaymentsService {
       signatureVerified: true,
       processingStatus,
       receivedAtUtc: new Date().toISOString(),
-    });
+    };
+    this.webhookEventsByProviderEventId.set(providerEventId, ev);
+    if (this.databaseService?.isConfigured()) {
+      void this.databaseService.upsertState('webhook_events', ev.id, ev).catch(() => {});
+    }
   }
 
   private flagException(input: Omit<PaymentExceptionRecord, 'id' | 'status' | 'createdAtUtc'>) {
-    this.exceptions.push({
+    const ex: PaymentExceptionRecord = {
       id: randomUUID(),
       ...input,
       status: 'open',
       createdAtUtc: new Date().toISOString(),
-    });
+    };
+    this.exceptions.push(ex);
+    if (this.databaseService?.isConfigured()) {
+      void this.databaseService.upsertState('payment_exceptions', ex.id, ex).catch(() => {});
+    }
   }
 }
